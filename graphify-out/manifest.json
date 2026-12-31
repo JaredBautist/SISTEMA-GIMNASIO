@@ -456,15 +456,15 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/CustomerDetailPage.tsx": {
-    "mtime": 1798741301.4164214,
-    "seen": 1798741588.1872518,
-    "ast_hash": "d1cf232f9944c1b07dedfadbcc6b4818",
+    "mtime": 1798742436.2118742,
+    "seen": 1798743282.4978719,
+    "ast_hash": "d0d44ff3b3edc9a7ba718797758f5bb9",
     "semantic_hash": ""
   },
   "frontend/src/pages/CustomersPage.tsx": {
-    "mtime": 1798741301.4164214,
-    "seen": 1798741588.1872532,
-    "ast_hash": "a52432632d0e1c2bb95856050840f12c",
+    "mtime": 1798742522.3559744,
+    "seen": 1798743282.497873,
+    "ast_hash": "c0b7e3f152924c845dcf16aa538fde5d",
     "semantic_hash": ""
   },
   "frontend/src/pages/DashboardPage.tsx": {
@@ -567,6 +567,12 @@
     "mtime": 1798741475.3924649,
     "seen": 1798741588.1871564,
     "ast_hash": "fe042118b19c370ed5b45d5095d901fe",
+    "semantic_hash": ""
+  },
+  "backend/app/db/seed_demo.py": {
+    "mtime": 1798742140.788419,
+    "seen": 1798743282.4977865,
+    "ast_hash": "be54dc92e03bf556f45828086d4c2a6c",
     "semantic_hash": ""
   }
 }
