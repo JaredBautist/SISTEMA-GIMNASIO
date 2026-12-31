@@ -3,11 +3,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.core.errors import AppError
 from app.core.timezone import utc_now
@@ -17,6 +17,7 @@ from app.db.session import Base
 from app.modules.payment_references.provider import BankMovement, InMemoryStatementProvider
 from app.modules.payment_references.service import (
     attempt_limiter,
+    confirm_cash_reference,
     create_payment_reference,
     generate_payment_reference,
     reconcile_movements,
@@ -260,12 +261,12 @@ def test_wrong_customer_flags_anomaly(db_session: Session) -> None:
     assert "DUPLICATE_REFERENCE" in ref.anomaly_flags
 
 
-def test_double_confirmation_simultaneous_only_one_succeeds() -> None:
+def test_double_confirmation_simultaneous_only_one_succeeds(tmp_path: Path) -> None:
     attempt_limiter.reset()
+    db_file = tmp_path / "concurrent_payref.db"
     engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False, "timeout": 10},
     )
     Base.metadata.create_all(bind=engine)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
@@ -319,6 +320,8 @@ def test_double_confirmation_simultaneous_only_one_succeeds() -> None:
                 return "PAID"
             except AppError as exc:
                 return exc.code
+            except Exception as exc:
+                return type(exc).__name__
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: _worker(), range(2)))
@@ -395,3 +398,41 @@ def test_reconciliation_handles_paid_expired_and_unmatched(db_session: Session) 
         select(PaymentAuditLog).where(PaymentAuditLog.action == "UNMATCHED_MOVEMENT")
     )
     assert unmatched is not None
+
+
+def test_cash_confirmation_marks_paid_and_blocks_reuse(db_session: Session) -> None:
+    attempt_limiter.reset()
+    admin, c1, _, plan = _setup_entities(db_session)
+    ref = create_payment_reference(
+        db_session,
+        customer_id=c1.id,
+        concept_type="MEMBERSHIP",
+        concept="Mensualidad efectivo",
+        expected_amount=plan.price,
+        plan_id=plan.id,
+        expected_recipient_alias="GYM-PRINCIPAL",
+        ttl_minutes=15,
+        notes=None,
+        actor=admin,
+    )
+    paid = confirm_cash_reference(
+        db_session,
+        payment_reference=ref.payment_reference,
+        customer_id=c1.id,
+        received_amount=plan.price,
+        actor=admin,
+    )
+    assert paid.status == "PAID"
+    assert paid.payment_id is not None
+    assert paid.membership_id is not None
+    assert paid.provider_tx_id == f"CASH-{ref.payment_reference}"
+
+    with pytest.raises(AppError) as exc:
+        confirm_cash_reference(
+            db_session,
+            payment_reference=ref.payment_reference,
+            customer_id=c1.id,
+            received_amount=plan.price,
+            actor=admin,
+        )
+    assert exc.value.code == "REFERENCE_ALREADY_PAID"

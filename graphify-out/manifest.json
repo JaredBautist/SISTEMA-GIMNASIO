@@ -372,9 +372,9 @@
     "semantic_hash": ""
   },
   "frontend/src/App.tsx": {
-    "mtime": 1798672951.9658375,
-    "seen": 1798672976.5334854,
-    "ast_hash": "9d97b34dc0af7799208a7f7497153981",
+    "mtime": 1798685024.5082924,
+    "seen": 1798685050.5280414,
+    "ast_hash": "d00084134126b1f2c61e04798e762231",
     "semantic_hash": ""
   },
   "frontend/src/index.css": {
@@ -420,9 +420,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/Layout.tsx": {
-    "mtime": 1798672861.2573004,
-    "seen": 1798672976.5334854,
-    "ast_hash": "dae4e9292fba82f298124c71add14d1d",
+    "mtime": 1798685024.466254,
+    "seen": 1798685050.5280414,
+    "ast_hash": "c2303f16e21d2b27e71144e963e50622",
     "semantic_hash": ""
   },
   "frontend/src/components/ReceiptModal.tsx": {
@@ -498,9 +498,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/PaymentsPage.tsx": {
-    "mtime": 1798672916.0414243,
-    "seen": 1798672976.5334854,
-    "ast_hash": "5148571f72403b911f6416a143fb15b8",
+    "mtime": 1798685024.4888759,
+    "seen": 1798685050.5280414,
+    "ast_hash": "b7988f610f6faed47edff210df4a7332",
     "semantic_hash": ""
   },
   "frontend/src/pages/ReportsPage.tsx": {
@@ -540,27 +540,33 @@
     "semantic_hash": ""
   },
   "backend/app/modules/payment_references/router.py": {
-    "mtime": 1798683940.9226675,
-    "seen": 1798683978.258399,
-    "ast_hash": "9a20799355832f40170eae1578632969",
+    "mtime": 1798685009.441071,
+    "seen": 1798685050.527036,
+    "ast_hash": "ef2b1e1256ab7b3961404151f0e313fd",
     "semantic_hash": ""
   },
   "backend/app/modules/payment_references/service.py": {
-    "mtime": 1798683940.9046204,
-    "seen": 1798683978.258399,
-    "ast_hash": "ee8b856e5452660e264e681b02a906e9",
+    "mtime": 1798685009.4226327,
+    "seen": 1798685050.527036,
+    "ast_hash": "882a92aa739fa6ffaa72269c3e068f54",
     "semantic_hash": ""
   },
   "backend/tests/test_payment_references.py": {
-    "mtime": 1798683957.469872,
-    "seen": 1798683978.258399,
-    "ast_hash": "36ef772e6ae47710227681cceafbc348",
+    "mtime": 1798685040.9028397,
+    "seen": 1798685050.5280414,
+    "ast_hash": "d7444989515d70b0d538b96c79d7091c",
     "semantic_hash": ""
   },
   "backend/docs/PAYMENT_SECURITY.md": {
     "mtime": 1798683957.4870179,
     "seen": 1798683978.258399,
     "ast_hash": "5573390fff405b1425ca25feeaec3cf3",
+    "semantic_hash": ""
+  },
+  "frontend/src/pages/PaymentValidationPage.tsx": {
+    "mtime": 1798685024.447955,
+    "seen": 1798685050.5280414,
+    "ast_hash": "2f11389d13e71d07fd6ba631830f1360",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

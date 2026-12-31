@@ -20,6 +20,7 @@ from app.modules.payment_references.provider import (
 )
 from app.modules.payment_references.service import (
     DEFAULT_TTL_MINUTES,
+    confirm_cash_reference,
     create_payment_reference,
     reconcile_movements,
     validate_payment_reference,
@@ -65,6 +66,12 @@ class ValidateReceiptRequest(BaseModel):
     customer_id: int
     claimed_amount: Decimal | None = Field(default=None, gt=0)
     claimed_recipient_alias: str | None = Field(default=None, max_length=120)
+
+
+class ConfirmCashRequest(BaseModel):
+    payment_reference: str = Field(..., min_length=8, max_length=64)
+    customer_id: int
+    received_amount: Decimal = Field(..., gt=0)
 
 
 class StatementMovementInput(BaseModel):
@@ -176,6 +183,25 @@ def validate_receipt_endpoint(
         claimed_amount=payload.claimed_amount,
         claimed_recipient_alias=payload.claimed_recipient_alias,
         provider=provider,
+        actor=current_user,
+        ip_address=ip,
+        user_agent=ua,
+    )
+
+
+@router.post("/confirm-cash", response_model=PaymentReferenceOut)
+def confirm_cash_endpoint(
+    payload: ConfirmCashRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("payments:create")),
+    db: Session = Depends(get_db),
+) -> PaymentReference:
+    ip, ua = _client_meta(request)
+    return confirm_cash_reference(
+        db,
+        payment_reference=payload.payment_reference,
+        customer_id=payload.customer_id,
+        received_amount=payload.received_amount,
         actor=current_user,
         ip_address=ip,
         user_agent=ua,

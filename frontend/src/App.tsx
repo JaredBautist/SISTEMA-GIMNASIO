@@ -9,6 +9,7 @@ import { CustomersPage } from './pages/CustomersPage';
 import { CustomerDetailPage } from './pages/CustomerDetailPage';
 import { MembershipsPage } from './pages/MembershipsPage';
 import { PaymentsPage } from './pages/PaymentsPage';
+import { PaymentValidationPage } from './pages/PaymentValidationPage';
 import { RoutinesPage } from './pages/RoutinesPage';
 import { FinancePage } from './pages/FinancePage';
 import { CashClosingsPage } from './pages/CashClosingsPage';
@@ -52,6 +53,7 @@ export function App() {
           <Route path="customers/:id" element={<CustomerDetailPage />} />
           <Route path="memberships" element={<Protected roles={['ADMIN', 'RECEPTIONIST']}><MembershipsPage /></Protected>} />
           <Route path="payments" element={<Protected roles={['ADMIN', 'RECEPTIONIST']}><PaymentsPage /></Protected>} />
+          <Route path="payment-validation" element={<Protected roles={['ADMIN', 'RECEPTIONIST']}><PaymentValidationPage /></Protected>} />
           <Route path="routines" element={<Protected roles={['ADMIN', 'TRAINER']}><RoutinesPage /></Protected>} />
           <Route path="finance" element={<Protected roles={['ADMIN']}><FinancePage /></Protected>} />
           <Route path="cash-closings" element={<Protected roles={['ADMIN']}><CashClosingsPage /></Protected>} />

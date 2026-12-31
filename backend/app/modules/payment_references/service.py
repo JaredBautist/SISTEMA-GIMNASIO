@@ -8,7 +8,7 @@ import threading
 import time
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -275,6 +275,25 @@ def _confirm_reference_paid_in_tx(
             409,
         )
 
+    now = utc_now()
+    # Transición atómica condicional: impide doble confirmación incluso en motores sin FOR UPDATE
+    upd = db.execute(
+        update(PaymentReference)
+        .where(PaymentReference.id == ref.id, PaymentReference.status == "PENDING")
+        .values(
+            status="PAID",
+            provider_tx_id=movement.provider_tx_id,
+            validated_by=actor.id,
+            confirmed_at=now,
+        )
+    )
+    if upd.rowcount != 1:
+        raise AppError(
+            "REFERENCE_ALREADY_PAID",
+            "Esta referencia ya fue utilizada y confirmada por otra solicitud concurrente.",
+            409,
+        )
+
     membership: Membership | None = None
     if ref.plan_id is not None:
         membership = create_membership_in_tx(
@@ -285,7 +304,6 @@ def _confirm_reference_paid_in_tx(
             notes=f"Activada por referencia confirmada {ref.payment_reference}",
             actor=actor,
         )
-        ref.membership_id = membership.id
 
     payment = create_payment_in_tx(
         db,
@@ -300,12 +318,13 @@ def _confirm_reference_paid_in_tx(
         actor=actor,
     )
 
-    now = utc_now()
     ref.status = "PAID"
     ref.provider_tx_id = movement.provider_tx_id
     ref.payment_id = payment.id
+    ref.membership_id = membership.id if membership else None
     ref.validated_by = actor.id
     ref.confirmed_at = now
+    db.flush()
 
     log_payment_audit(
         db,
@@ -641,6 +660,125 @@ def validate_payment_reference(
             409,
         ) from exc
 
+    db.refresh(ref)
+    return ref
+
+
+def confirm_cash_reference(
+    db: Session,
+    *,
+    payment_reference: str,
+    customer_id: int,
+    received_amount: Decimal,
+    actor: User,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+) -> PaymentReference:
+    """Confirma una referencia PENDING pagada en efectivo en recepción (sin extracto bancario)."""
+    ref_code = payment_reference.strip()
+    ref = db.scalar(
+        select(PaymentReference)
+        .where(PaymentReference.payment_reference == ref_code)
+        .with_for_update()
+    )
+    if not ref:
+        raise AppError("REFERENCE_NOT_FOUND", "Referencia de pago no encontrada.", 404)
+    if ref.customer_id != customer_id:
+        _add_flag(ref, "WRONG_CUSTOMER")
+        ref.status = "MANUAL_REVIEW" if ref.status == "PENDING" else ref.status
+        log_payment_audit(
+            db,
+            action="ANOMALY_FLAGGED",
+            result="MANUAL_REVIEW",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={"reason": "wrong_customer_cash"},
+        )
+        db.commit()
+        raise AppError("REFERENCE_CUSTOMER_MISMATCH", "La referencia pertenece a otro socio.", 409)
+    if ref.status == "PAID":
+        _add_flag(ref, "DUPLICATE_REFERENCE")
+        log_payment_audit(
+            db,
+            action="DUPLICATE_ATTEMPT",
+            result="REJECTED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={"reason": "already_paid_cash"},
+        )
+        db.commit()
+        raise AppError("REFERENCE_ALREADY_PAID", "Esta referencia ya fue confirmada.", 409)
+    if ref.status != "PENDING":
+        raise AppError(
+            "REFERENCE_NOT_PENDING",
+            f"La referencia está en estado {ref.status} y no puede confirmarse.",
+            422,
+        )
+    if utc_now() > _as_utc(ref.expires_at):
+        ref.status = "EXPIRED"
+        _add_flag(ref, "EXPIRED_RECEIPT")
+        log_payment_audit(
+            db,
+            action="REFERENCE_EXPIRED",
+            result="EXPIRED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={"channel": "CASH"},
+        )
+        db.commit()
+        raise AppError("REFERENCE_EXPIRED", "La referencia expiró. Genera una nueva.", 422)
+    if Decimal(received_amount).quantize(Decimal("0.01")) != Decimal(ref.expected_amount):
+        _add_flag(ref, "AMOUNT_MISMATCH")
+        ref.status = "MANUAL_REVIEW"
+        log_payment_audit(
+            db,
+            action="ANOMALY_FLAGGED",
+            result="MANUAL_REVIEW",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={
+                "channel": "CASH",
+                "expected_amount": f"{ref.expected_amount:.2f}",
+                "received_amount": f"{Decimal(received_amount):.2f}",
+            },
+        )
+        db.commit()
+        raise AppError("AMOUNT_MISMATCH", "El efectivo recibido no coincide con el monto exacto.", 422)
+
+    mv = BankMovement(
+        provider_tx_id=f"CASH-{ref.payment_reference}",
+        reference=ref.payment_reference,
+        amount=Decimal(ref.expected_amount),
+        occurred_at=utc_now(),
+        recipient_alias=ref.expected_recipient_alias,
+        payment_method="CASH",
+    )
+    _confirm_reference_paid_in_tx(
+        db,
+        ref=ref,
+        movement=mv,
+        actor=actor,
+        audit_action="CASH_CONFIRMED_PAID",
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+    db.commit()
     db.refresh(ref)
     return ref
 

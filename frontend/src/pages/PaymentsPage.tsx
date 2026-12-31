@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Printer, Ban } from 'lucide-react';
+import { Plus, Printer, Ban, ShieldCheck } from 'lucide-react';
 import { apiFetch, type Paginated } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import {
@@ -147,6 +147,10 @@ export function PaymentsPage() {
             <option value="TRANSFER">Transferencia</option>
             <option value="OTHER">Otro</option>
           </select>
+          <Link to="/payment-validation" className={btnSecondary}>
+            <ShieldCheck className="h-4 w-4" />
+            Validar referencia
+          </Link>
           <button type="button" onClick={() => setCreateOpen(true)} className={btnPrimary}>
             <Plus className="h-4 w-4" />
             Registrar pago
