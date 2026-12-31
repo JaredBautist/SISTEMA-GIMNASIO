@@ -436,3 +436,67 @@ class AuditLog(Base):
     new_values: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
     ip_address: Mapped[str | None] = mapped_column(String(45))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# 2.8 Vinculación y Seguridad de Pagos (Anti-clonación / Anti-reúso)
+# ---------------------------------------------------------------------------
+class PaymentReference(Base):
+    __tablename__ = "payment_references"
+    __table_args__ = (
+        CheckConstraint("expected_amount > 0", name="ck_pay_ref_amount_pos"),
+        CheckConstraint(
+            "concept_type IN ('MEMBERSHIP', 'REGISTRATION', 'CLASS', 'PRODUCT')",
+            name="ck_pay_ref_concept_type",
+        ),
+        CheckConstraint(
+            "status IN ('PENDING', 'PAID', 'EXPIRED', 'MANUAL_REVIEW', 'REJECTED')",
+            name="ck_pay_ref_status",
+        ),
+        Index("idx_pay_ref_status_exp", "status", "expires_at"),
+        Index("idx_pay_ref_customer", "customer_id", "created_at"),
+    )
+
+    id: Mapped[IdPK]
+    payment_reference: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    customer_id: Mapped[int] = mapped_column(IdType, ForeignKey("customers.id"), nullable=False)
+    plan_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("membership_plans.id"))
+    concept_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    concept: Mapped[str] = mapped_column(String(200), nullable=False)
+    expected_amount: Mapped[Decimal] = mapped_column(Money, nullable=False)
+    # Solo alias/identificador público del comercio; nunca cuentas ni tarjetas en texto plano
+    expected_recipient_alias: Mapped[str | None] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", nullable=False)
+    anomaly_flags: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    provider_tx_id: Mapped[str | None] = mapped_column(String(120), unique=True)
+    payment_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("payments.id"), unique=True)
+    membership_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("memberships.id"))
+    created_by: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"), nullable=False)
+    validated_by: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class PaymentAuditLog(Base):
+    __tablename__ = "payment_audit_log"
+    __table_args__ = (
+        Index("idx_pay_audit_ref", "payment_reference_id", "created_at"),
+        Index("idx_pay_audit_code", "payment_reference_code", "created_at"),
+        Index("idx_pay_audit_action", "action", "created_at"),
+    )
+
+    id: Mapped[IdPK]
+    payment_reference_id: Mapped[int | None] = mapped_column(
+        IdType, ForeignKey("payment_references.id")
+    )
+    payment_reference_code: Mapped[str | None] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(60), nullable=False)
+    actor_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))
+    customer_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("customers.id"))
+    ip_address: Mapped[str | None] = mapped_column(String(45))
+    user_agent: Mapped[str | None] = mapped_column(String(255))
+    result: Mapped[str] = mapped_column(String(30), nullable=False)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

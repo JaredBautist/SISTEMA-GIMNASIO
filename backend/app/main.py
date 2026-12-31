@@ -18,6 +18,7 @@ from app.modules.auth.router import router as auth_router
 from app.modules.customers.router import router as customers_router
 from app.modules.finance.router import closings_router, finance_router
 from app.modules.memberships.router import memberships_router, plans_router
+from app.modules.payment_references.router import router as payment_references_router
 from app.modules.payments.router import payments_router, receipts_router
 from app.modules.reports.router import dashboard_router, reports_router
 from app.modules.routines.router import (
@@ -85,6 +86,7 @@ def create_app() -> FastAPI:
     app.include_router(plans_router, prefix=prefix)
     app.include_router(memberships_router, prefix=prefix)
     app.include_router(attendance_router, prefix=prefix)
+    app.include_router(payment_references_router, prefix=prefix)
     app.include_router(payments_router, prefix=prefix)
     app.include_router(receipts_router, prefix=prefix)
     app.include_router(exercises_router, prefix=prefix)

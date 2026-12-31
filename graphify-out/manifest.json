@@ -54,9 +54,9 @@
     "semantic_hash": ""
   },
   "backend/app/db/models.py": {
-    "mtime": 1798672580.6019237,
-    "seen": 1798672753.0363877,
-    "ast_hash": "0c687cb7bbc43d288b417e5c4b64511f",
+    "mtime": 1798683908.9045804,
+    "seen": 1798683978.258399,
+    "ast_hash": "2fced0931e71640d106262a3fb5edb0e",
     "semantic_hash": ""
   },
   "backend/app/db/seed.py": {
@@ -72,9 +72,9 @@
     "semantic_hash": ""
   },
   "backend/app/main.py": {
-    "mtime": 1798672580.6039221,
-    "seen": 1798672753.0363877,
-    "ast_hash": "a38f1bc0b4f4890bc4de8012f4b63cc1",
+    "mtime": 1798683940.9398713,
+    "seen": 1798683978.258399,
+    "ast_hash": "0920478246aed66e4b5a8f0ec598dc6e",
     "semantic_hash": ""
   },
   "backend/app/modules/attendance/router.py": {
@@ -408,9 +408,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1798672580.5917926,
-    "seen": 1798672753.0363877,
-    "ast_hash": "af90066da94b4e07b39551ebc1478b41",
+    "mtime": 1798676387.5832121,
+    "seen": 1798683978.258399,
+    "ast_hash": "b20d244bf06bc940fbe968021214ee5e",
     "semantic_hash": ""
   },
   "frontend/index.html": {
@@ -519,6 +519,48 @@
     "mtime": 1798672951.942989,
     "seen": 1798672976.5334854,
     "ast_hash": "215870919fc01fa8c1ed7162c5f6148f",
+    "semantic_hash": ""
+  },
+  "backend/alembic/versions/0002_payment_references.py": {
+    "mtime": 1798683908.9389215,
+    "seen": 1798683978.258399,
+    "ast_hash": "79b3e0ebba4a44f9f16aedf509368961",
+    "semantic_hash": ""
+  },
+  "backend/app/modules/payment_references/__init__.py": {
+    "mtime": 1798683940.867166,
+    "seen": 1798683978.258399,
+    "ast_hash": "5bca74dee75718d8ff3e39acc29d1f82",
+    "semantic_hash": ""
+  },
+  "backend/app/modules/payment_references/provider.py": {
+    "mtime": 1798683940.8858094,
+    "seen": 1798683978.258399,
+    "ast_hash": "b7677fe32da908fa7e0d00c9eeccfd35",
+    "semantic_hash": ""
+  },
+  "backend/app/modules/payment_references/router.py": {
+    "mtime": 1798683940.9226675,
+    "seen": 1798683978.258399,
+    "ast_hash": "9a20799355832f40170eae1578632969",
+    "semantic_hash": ""
+  },
+  "backend/app/modules/payment_references/service.py": {
+    "mtime": 1798683940.9046204,
+    "seen": 1798683978.258399,
+    "ast_hash": "ee8b856e5452660e264e681b02a906e9",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_payment_references.py": {
+    "mtime": 1798683957.469872,
+    "seen": 1798683978.258399,
+    "ast_hash": "36ef772e6ae47710227681cceafbc348",
+    "semantic_hash": ""
+  },
+  "backend/docs/PAYMENT_SECURITY.md": {
+    "mtime": 1798683957.4870179,
+    "seen": 1798683978.258399,
+    "ast_hash": "5573390fff405b1425ca25feeaec3cf3",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
