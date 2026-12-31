@@ -500,3 +500,37 @@ class PaymentAuditLog(Base):
     result: Mapped[str] = mapped_column(String(30), nullable=False)
     details: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class PaymentValidationToken(Base):
+    """Token validador de un solo uso (solo hash SHA-256 en BD) antes de consultar PaymentProvider."""
+
+    __tablename__ = "payment_validation_tokens"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ACTIVE', 'CONSUMED', 'INVALIDATED', 'EXPIRED')",
+            name="ck_pay_val_tok_status",
+        ),
+        Index("idx_pay_val_tok_ref_status", "payment_reference_id", "status"),
+        Index(
+            "uq_pay_val_tok_one_active_per_ref",
+            "payment_reference_id",
+            unique=True,
+            postgresql_where=text("status = 'ACTIVE'"),
+            sqlite_where=text("status = 'ACTIVE'"),
+        ),
+    )
+
+    id: Mapped[IdPK]
+    payment_reference_id: Mapped[int] = mapped_column(
+        IdType, ForeignKey("payment_references.id", ondelete="CASCADE"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    nonce: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"), nullable=False)
+    ip_address: Mapped[str | None] = mapped_column(String(45))
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

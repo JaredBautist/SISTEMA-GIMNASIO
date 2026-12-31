@@ -11,11 +11,14 @@ Este documento resume cómo el módulo `payment_references` impide **comprobante
 
 ## 2. Flujo de validación
 1. **Generación:** `POST /api/v1/payment-references` crea una fila `PENDING` con TTL por defecto de **15 minutos** y la registra en `payment_audit_log`.
-2. **Validación server-side:** `POST /api/v1/payment-references/validate`:
+2. **Emisión de token validador:** `POST /api/v1/payment-references/{ref}/validation-tokens` emite un token de un solo uso (`secrets.token_urlsafe(32)`, vigencia **2 minutos**) vinculado a `actor_id`, `ip_address` y `nonce`. Solo se guarda su hash **SHA-256** en `payment_validation_tokens`; emitir uno nuevo invalida el anterior `ACTIVE` (índice único parcial `uq_pay_val_tok_one_active_per_ref`). Nunca se registra el token en claro en `payment_audit_log` ni en logs.
+3. **Validación server-side:** `POST /api/v1/payment-references/validate`:
+   - Exige `payment_reference` y `validation_token`.
    - Verifica socio, estado `PENDING`, expiración, monto exacto y destinatario (`expected_recipient_alias`).
-   - Consulta `PaymentProvider.find_movement_by_reference(...)`.
-   - Si coincide todo en tiempo y monto, marca `PAID`, crea `Payment` + `PaymentReceipt` + `FinancialTransaction` y **solo entonces** activa la membresía.
-3. **Conciliación automática (cada 5 min):** `POST /api/v1/payment-references/reconcile` (o tarea cron llamando `reconcile_movements`) expira `PENDING` vencidas, confirma coincidencias exactas y envía movimientos sin referencia (`UNMATCHED_MOVEMENT`) o tardíos a revisión manual.
+   - Con `SELECT ... FOR UPDATE`, valida vínculo (referencia, actor, IP, vigencia) y marca el token como `CONSUMED` (`commit`) **antes** de consultar `PaymentProvider.find_movement_by_reference(...)`.
+   - Si el proveedor falla o no encuentra el movimiento, la referencia permanece `PENDING` y el token consumido no puede reutilizarse.
+   - Si coincide todo en tiempo y monto, marca `PAID`, crea `Payment` + `PaymentReceipt` + `FinancialTransaction` y **solo entonces** activa la membresía en la misma transacción.
+4. **Conciliación automática (sin tokens):** `POST /api/v1/payment-references/reconcile` (o tarea cron llamando `reconcile_movements`) opera sin tokens validadores respetando exactamente las mismas transiciones: expira `PENDING` vencidas, confirma coincidencias exactas y envía movimientos sin referencia (`UNMATCHED_MOVEMENT`) o tardíos a revisión manual.
 
 ## 3. Privacidad y proveedores
 - No se asume ninguna API pública de Nequi. La interfaz abstracta `PaymentProvider` (`provider.py`) permite enchufar cualquier banco, pasarela o importador de extractos.

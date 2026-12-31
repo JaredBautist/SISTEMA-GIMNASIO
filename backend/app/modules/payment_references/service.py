@@ -3,6 +3,8 @@
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import hashlib
+import hmac
 import secrets
 import threading
 import time
@@ -14,12 +16,26 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.timezone import utc_now
-from app.db.models import Customer, Membership, MembershipPlan, PaymentAuditLog, PaymentReference, User
+from app.db.models import (
+    Customer,
+    Membership,
+    MembershipPlan,
+    PaymentAuditLog,
+    PaymentReference,
+    PaymentValidationToken,
+    User,
+)
 from app.modules.memberships.service import create_membership_in_tx
 from app.modules.payment_references.provider import BankMovement, PaymentProvider
 from app.modules.payments.service import create_payment_in_tx
 
 DEFAULT_TTL_MINUTES = 15
+VALIDATION_TOKEN_TTL_MINUTES = 2
+
+
+def hash_validation_token(raw_token: str) -> str:
+    """Retorna el hash SHA-256 hexadecimal del token; nunca se persiste el token en claro."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -235,6 +251,342 @@ def create_payment_reference(
     return ref
 
 
+def issue_validation_token(
+    db: Session,
+    *,
+    payment_reference: str,
+    actor: User,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+) -> dict[str, Any]:
+    """Emite un token validador de un solo uso (2 min), invalidando cualquier token ACTIVE previo."""
+    ref_code = payment_reference.strip()
+    ref = db.scalar(
+        select(PaymentReference)
+        .where(PaymentReference.payment_reference == ref_code)
+        .with_for_update()
+    )
+    if not ref:
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="REJECTED",
+            payment_reference_code=ref_code,
+            actor_id=actor.id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={"reason": "reference_not_found_on_issue"},
+        )
+        db.commit()
+        raise AppError("REFERENCE_NOT_FOUND", "Referencia de pago no encontrada.", 404)
+
+    if ref.status != "PENDING":
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="REJECTED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={"reason": f"reference_not_pending_{ref.status}"},
+        )
+        db.commit()
+        raise AppError(
+            "REFERENCE_NOT_PENDING",
+            f"No se puede emitir token: la referencia está en estado {ref.status}.",
+            422,
+        )
+
+    now = utc_now()
+    if now > _as_utc(ref.expires_at):
+        ref.status = "EXPIRED"
+        _add_flag(ref, "EXPIRED_RECEIPT")
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="EXPIRED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={"reason": "reference_expired_on_issue"},
+        )
+        db.commit()
+        raise AppError(
+            "REFERENCE_EXPIRED",
+            "No se puede emitir token: la referencia ya expiró.",
+            422,
+        )
+
+    # Un solo token activo por referencia: invalidar cualquier token ACTIVE anterior
+    inv = db.execute(
+        update(PaymentValidationToken)
+        .where(
+            PaymentValidationToken.payment_reference_id == ref.id,
+            PaymentValidationToken.status == "ACTIVE",
+        )
+        .values(status="INVALIDATED", invalidated_at=now)
+    )
+    invalidated_count = int(inv.rowcount or 0)
+
+    raw_token = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(16)
+    token_hash = hash_validation_token(raw_token)
+    expires_at = now + timedelta(minutes=VALIDATION_TOKEN_TTL_MINUTES)
+
+    token = PaymentValidationToken(
+        payment_reference_id=ref.id,
+        token_hash=token_hash,
+        nonce=nonce,
+        actor_id=actor.id,
+        ip_address=ip_address,
+        status="ACTIVE",
+        created_at=now,
+        expires_at=expires_at,
+    )
+    db.add(token)
+    db.flush()
+
+    log_payment_audit(
+        db,
+        action="VALIDATION_TOKEN_ISSUED",
+        result="OK",
+        payment_reference_id=ref.id,
+        payment_reference_code=ref.payment_reference,
+        actor_id=actor.id,
+        customer_id=ref.customer_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        details={
+            "token_id": token.id,
+            "nonce": nonce,
+            "expires_at": expires_at.isoformat(),
+            "invalidated_previous_count": invalidated_count,
+        },
+    )
+    db.commit()
+    return {
+        "payment_reference": ref.payment_reference,
+        "validation_token": raw_token,
+        "nonce": nonce,
+        "expires_at": expires_at,
+    }
+
+
+def _consume_validation_token_or_raise(
+    db: Session,
+    *,
+    ref: PaymentReference,
+    raw_token: str,
+    actor: User,
+    ip_address: str | None,
+    user_agent: str | None,
+) -> PaymentValidationToken:
+    """Valida vinculación (referencia, actor, IP, vigencia) y marca CONSUMED con FOR UPDATE."""
+    token_hash = hash_validation_token(raw_token)
+    token = db.scalar(
+        select(PaymentValidationToken)
+        .where(PaymentValidationToken.token_hash == token_hash)
+        .with_for_update()
+    )
+
+    if not token or not hmac.compare_digest(token.token_hash, token_hash):
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="REJECTED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={"reason": "token_not_found"},
+        )
+        db.commit()
+        raise AppError(
+            "VALIDATION_TOKEN_INVALID",
+            "Token validador inválido.",
+            403,
+        )
+
+    base_details = {"token_id": token.id, "nonce": token.nonce}
+
+    if token.payment_reference_id != ref.id:
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="REJECTED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={**base_details, "reason": "wrong_reference"},
+        )
+        db.commit()
+        raise AppError(
+            "VALIDATION_TOKEN_WRONG_REFERENCE",
+            "El token validador no corresponde a esta referencia de pago.",
+            409,
+        )
+
+    if token.actor_id != actor.id:
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="REJECTED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={**base_details, "reason": "wrong_actor"},
+        )
+        db.commit()
+        raise AppError(
+            "VALIDATION_TOKEN_WRONG_ACTOR",
+            "El token validador fue emitido para otro usuario.",
+            403,
+        )
+
+    if token.ip_address is not None and token.ip_address != ip_address:
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="REJECTED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={**base_details, "reason": "ip_mismatch"},
+        )
+        db.commit()
+        raise AppError(
+            "VALIDATION_TOKEN_IP_MISMATCH",
+            "El token validador no coincide con la dirección IP de origen.",
+            403,
+        )
+
+    if token.status == "CONSUMED":
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="REJECTED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={**base_details, "reason": "already_consumed"},
+        )
+        db.commit()
+        raise AppError(
+            "VALIDATION_TOKEN_CONSUMED",
+            "El token validador ya fue consumido y no puede reutilizarse.",
+            409,
+        )
+
+    if token.status == "INVALIDATED":
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="REJECTED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={**base_details, "reason": "invalidated"},
+        )
+        db.commit()
+        raise AppError(
+            "VALIDATION_TOKEN_INVALIDATED",
+            "El token validador fue invalidado por la emisión de un nuevo token.",
+            409,
+        )
+
+    now = utc_now()
+    if token.status == "EXPIRED" or now > _as_utc(token.expires_at):
+        token.status = "EXPIRED"
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="EXPIRED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={**base_details, "reason": "expired"},
+        )
+        db.commit()
+        raise AppError(
+            "VALIDATION_TOKEN_EXPIRED",
+            "El token validador ha expirado. Emite un nuevo token.",
+            422,
+        )
+
+    # Transición atómica ACTIVE -> CONSUMED antes de consultar PaymentProvider
+    upd = db.execute(
+        update(PaymentValidationToken)
+        .where(
+            PaymentValidationToken.id == token.id,
+            PaymentValidationToken.status == "ACTIVE",
+        )
+        .values(status="CONSUMED", consumed_at=now)
+    )
+    if upd.rowcount != 1:
+        log_payment_audit(
+            db,
+            action="VALIDATION_TOKEN_REJECTED",
+            result="REJECTED",
+            payment_reference_id=ref.id,
+            payment_reference_code=ref.payment_reference,
+            actor_id=actor.id,
+            customer_id=ref.customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={**base_details, "reason": "concurrent_consume"},
+        )
+        db.commit()
+        raise AppError(
+            "VALIDATION_TOKEN_CONSUMED",
+            "El token validador ya fue consumido por otra solicitud concurrente.",
+            409,
+        )
+
+    token.status = "CONSUMED"
+    token.consumed_at = now
+    log_payment_audit(
+        db,
+        action="VALIDATION_TOKEN_CONSUMED",
+        result="CONSUMED",
+        payment_reference_id=ref.id,
+        payment_reference_code=ref.payment_reference,
+        actor_id=actor.id,
+        customer_id=ref.customer_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        details=base_details,
+    )
+    # Persistir consumo ANTES de invocar el proveedor bancario
+    db.commit()
+    return token
+
+
 def _confirm_reference_paid_in_tx(
     db: Session,
     *,
@@ -350,6 +702,7 @@ def validate_payment_reference(
     db: Session,
     *,
     payment_reference: str,
+    validation_token: str,
     customer_id: int,
     claimed_amount: Decimal | None,
     claimed_recipient_alias: str | None,
@@ -358,7 +711,7 @@ def validate_payment_reference(
     ip_address: str | None = None,
     user_agent: str | None = None,
 ) -> PaymentReference:
-    """Valida un comprobante exclusivamente del lado del servidor y contra PaymentProvider."""
+    """Valida un comprobante exclusivamente del lado del servidor exigiendo token de un solo uso."""
     ref_code = payment_reference.strip()
     _check_rate_limit(
         db,
@@ -541,8 +894,57 @@ def validate_payment_reference(
             422,
         )
 
+    # 5.5 Consumir token validador de un solo uso con FOR UPDATE ANTES de consultar PaymentProvider
+    consumed_token = _consume_validation_token_or_raise(
+        db,
+        ref=ref,
+        raw_token=validation_token,
+        actor=actor,
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+
     # 6. Verificación autoritativa contra la fuente de conciliación oficial (PaymentProvider)
-    movement = provider.find_movement_by_reference(ref.payment_reference)
+    try:
+        movement = provider.find_movement_by_reference(ref_code)
+    except Exception as exc:
+        # El token ya quedó CONSUMED y comprometido; la referencia permanece PENDING
+        log_payment_audit(
+            db,
+            action="PROVIDER_ERROR",
+            result="ERROR",
+            payment_reference_code=ref_code,
+            actor_id=actor.id,
+            customer_id=customer_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={
+                "token_id": consumed_token.id,
+                "error_type": type(exc).__name__,
+            },
+        )
+        db.commit()
+        raise AppError(
+            "PROVIDER_UNAVAILABLE",
+            "No fue posible consultar al banco o proveedor. El token fue consumido; emite uno nuevo para reintentar.",
+            502,
+        ) from exc
+
+    # Re-adquirir referencia con FOR UPDATE tras la llamada externa
+    ref = db.scalar(
+        select(PaymentReference)
+        .where(PaymentReference.payment_reference == ref_code)
+        .with_for_update()
+    )
+    if not ref:
+        raise AppError("REFERENCE_NOT_FOUND", "Referencia de pago no encontrada.", 404)
+    if ref.status != "PENDING":
+        raise AppError(
+            "REFERENCE_ALREADY_PAID" if ref.status == "PAID" else "REFERENCE_NOT_PENDING",
+            f"La referencia ya no está pendiente (estado actual: {ref.status}).",
+            409 if ref.status == "PAID" else 422,
+        )
+
     if movement is None:
         _record_failure(db, ref, customer_id=customer_id, ip_address=ip_address)
         log_payment_audit(

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Printer } from 'lucide-react';
+import { ArrowLeft, Pencil, Printer } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { errorMsg, fmtDate, fmtDateTime, fmtMoney, PAYMENT_METHOD_LABEL } from '../lib/format';
@@ -10,6 +10,9 @@ import {
   cardCls,
   EmptyState,
   ErrorBanner,
+  inputCls,
+  labelCls,
+  Modal,
   Spinner,
   StatusBadge,
 } from '../components/ui';
@@ -67,6 +70,68 @@ export function CustomerDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [receiptPaymentId, setReceiptPaymentId] = useState<number | null>(null);
   const [toggling, setToggling] = useState(false);
+
+  const [editOpen, setEditOpen] = useState(false);
+  const [editForm, setEditForm] = useState({
+    first_name: '',
+    last_name: '',
+    document_number: '',
+    phone: '',
+    email: '',
+    birth_date: '',
+    address: '',
+    notes: '',
+    data_consent: false,
+  });
+  const [saving, setSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const openEdit = () => {
+    if (!data) return;
+    const c = data.customer;
+    setEditForm({
+      first_name: c.first_name,
+      last_name: c.last_name,
+      document_number: c.document_number,
+      phone: c.phone,
+      email: c.email ?? '',
+      birth_date: c.birth_date ?? '',
+      address: c.address ?? '',
+      notes: c.notes ?? '',
+      data_consent: c.data_consent,
+    });
+    setEditError(null);
+    setEditOpen(true);
+  };
+
+  const onSaveEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!data) return;
+    setSaving(true);
+    setEditError(null);
+    try {
+      await apiFetch(`/api/v1/customers/${data.customer.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          first_name: editForm.first_name.trim(),
+          last_name: editForm.last_name.trim(),
+          document_number: editForm.document_number.trim(),
+          phone: editForm.phone.trim(),
+          email: editForm.email.trim() || null,
+          birth_date: editForm.birth_date || null,
+          address: editForm.address.trim() || null,
+          notes: editForm.notes.trim() || null,
+          data_consent: editForm.data_consent,
+        }),
+      });
+      setEditOpen(false);
+      load();
+    } catch (err) {
+      setEditError(errorMsg(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -137,6 +202,12 @@ export function CustomerDetailPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {hasPermission('customers:update') && (
+            <button type="button" onClick={openEdit} className={btnSecondary}>
+              <Pencil className="h-3.5 w-3.5" />
+              Editar
+            </button>
+          )}
           {!isTrainer && (
             <>
               <Link to={`/attendance?customer=${customer.id}`} className={btnSecondary}>
@@ -299,6 +370,113 @@ export function CustomerDetailPage() {
           </div>
         )
       )}
+
+      <Modal open={editOpen} title="Editar datos del cliente" onClose={() => setEditOpen(false)}>
+        <form onSubmit={onSaveEdit} className="space-y-3">
+          {editError && <ErrorBanner message={editError} />}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className={labelCls} htmlFor="edit-first-name">Nombres *</label>
+              <input
+                id="edit-first-name"
+                className={inputCls}
+                required
+                value={editForm.first_name}
+                onChange={(e) => setEditForm({ ...editForm, first_name: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="edit-last-name">Apellidos *</label>
+              <input
+                id="edit-last-name"
+                className={inputCls}
+                required
+                value={editForm.last_name}
+                onChange={(e) => setEditForm({ ...editForm, last_name: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className={labelCls} htmlFor="edit-doc">Documento *</label>
+              <input
+                id="edit-doc"
+                className={inputCls}
+                required
+                value={editForm.document_number}
+                onChange={(e) => setEditForm({ ...editForm, document_number: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="edit-phone">Teléfono *</label>
+              <input
+                id="edit-phone"
+                className={inputCls}
+                required
+                value={editForm.phone}
+                onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className={labelCls} htmlFor="edit-email">Correo electrónico</label>
+              <input
+                id="edit-email"
+                type="email"
+                className={inputCls}
+                value={editForm.email}
+                onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="edit-birth-date">Fecha de nacimiento</label>
+              <input
+                id="edit-birth-date"
+                type="date"
+                className={inputCls}
+                value={editForm.birth_date}
+                onChange={(e) => setEditForm({ ...editForm, birth_date: e.target.value })}
+              />
+            </div>
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="edit-address">Dirección</label>
+            <input
+              id="edit-address"
+              className={inputCls}
+              value={editForm.address}
+              onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="edit-notes">Observaciones</label>
+            <textarea
+              id="edit-notes"
+              rows={2}
+              className={inputCls}
+              value={editForm.notes}
+              onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+            />
+          </div>
+          <label className="flex items-center gap-2 text-xs text-[var(--fg-muted)]">
+            <input
+              type="checkbox"
+              checked={editForm.data_consent}
+              onChange={(e) => setEditForm({ ...editForm, data_consent: e.target.checked })}
+            />
+            Autoriza tratamiento de datos personales (Ley 1581 de 2012)
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setEditOpen(false)} className={btnSecondary}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className={btnPrimary}>
+              {saving ? 'Guardando...' : 'Guardar cambios'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <ReceiptModal paymentId={receiptPaymentId} onClose={() => setReceiptPaymentId(null)} />
     </div>

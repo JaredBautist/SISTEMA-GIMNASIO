@@ -22,6 +22,7 @@ from app.modules.payment_references.service import (
     DEFAULT_TTL_MINUTES,
     confirm_cash_reference,
     create_payment_reference,
+    issue_validation_token,
     reconcile_movements,
     validate_payment_reference,
 )
@@ -61,8 +62,16 @@ class PaymentReferenceOut(BaseModel):
     confirmed_at: datetime | None
 
 
+class ValidationTokenOut(BaseModel):
+    payment_reference: str
+    validation_token: str
+    nonce: str
+    expires_at: datetime
+
+
 class ValidateReceiptRequest(BaseModel):
     payment_reference: str = Field(..., min_length=8, max_length=64)
+    validation_token: str = Field(..., min_length=16, max_length=128)
     customer_id: int
     claimed_amount: Decimal | None = Field(default=None, gt=0)
     claimed_recipient_alias: str | None = Field(default=None, max_length=120)
@@ -167,6 +176,27 @@ def get_reference_status(
     return ref
 
 
+@router.post(
+    "/{payment_reference}/validation-tokens",
+    response_model=ValidationTokenOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def issue_validation_token_endpoint(
+    payment_reference: str,
+    request: Request,
+    current_user: User = Depends(require_permission("payments:create")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    ip, ua = _client_meta(request)
+    return issue_validation_token(
+        db,
+        payment_reference=payment_reference,
+        actor=current_user,
+        ip_address=ip,
+        user_agent=ua,
+    )
+
+
 @router.post("/validate", response_model=PaymentReferenceOut)
 def validate_receipt_endpoint(
     payload: ValidateReceiptRequest,
@@ -179,6 +209,7 @@ def validate_receipt_endpoint(
     return validate_payment_reference(
         db,
         payment_reference=payload.payment_reference,
+        validation_token=payload.validation_token,
         customer_id=payload.customer_id,
         claimed_amount=payload.claimed_amount,
         claimed_recipient_alias=payload.claimed_recipient_alias,

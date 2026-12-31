@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { Pencil, Plus, Search } from 'lucide-react';
 import { apiFetch, type Paginated } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { errorMsg } from '../lib/format';
@@ -46,6 +46,7 @@ const emptyForm = {
   document_number: '',
   phone: '',
   email: '',
+  birth_date: '',
   address: '',
   notes: '',
   data_consent: true,
@@ -54,6 +55,7 @@ const emptyForm = {
 export function CustomersPage() {
   const { hasPermission } = useAuth();
   const canCreate = hasPermission('customers:create');
+  const canUpdate = hasPermission('customers:update');
   const [items, setItems] = useState<CustomerItem[]>([]);
   const [total, setTotal] = useState(0);
   const [q, setQ] = useState('');
@@ -62,9 +64,34 @@ export function CustomersPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const openCreate = () => {
+    setEditingId(null);
+    setForm(emptyForm);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const openEdit = (c: CustomerItem) => {
+    setEditingId(c.id);
+    setForm({
+      first_name: c.first_name,
+      last_name: c.last_name,
+      document_number: c.document_number,
+      phone: c.phone,
+      email: c.email ?? '',
+      birth_date: c.birth_date ?? '',
+      address: c.address ?? '',
+      notes: c.notes ?? '',
+      data_consent: c.data_consent,
+    });
+    setFormError(null);
+    setModalOpen(true);
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -86,25 +113,35 @@ export function CustomersPage() {
     return () => clearTimeout(t);
   }, [load]);
 
-  const onCreate = async (e: FormEvent) => {
+  const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setFormError(null);
     try {
-      await apiFetch('/api/v1/customers', {
-        method: 'POST',
-        body: JSON.stringify({
-          first_name: form.first_name.trim(),
-          last_name: form.last_name.trim(),
-          document_number: form.document_number.trim(),
-          phone: form.phone.trim(),
-          email: form.email.trim() || null,
-          address: form.address.trim() || null,
-          notes: form.notes.trim() || null,
-          data_consent: form.data_consent,
-        }),
-      });
+      const payload = {
+        first_name: form.first_name.trim(),
+        last_name: form.last_name.trim(),
+        document_number: form.document_number.trim(),
+        phone: form.phone.trim(),
+        email: form.email.trim() || null,
+        birth_date: form.birth_date || null,
+        address: form.address.trim() || null,
+        notes: form.notes.trim() || null,
+        data_consent: form.data_consent,
+      };
+      if (editingId !== null) {
+        await apiFetch(`/api/v1/customers/${editingId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiFetch('/api/v1/customers', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
       setModalOpen(false);
+      setEditingId(null);
       setForm(emptyForm);
       load();
     } catch (err) {
@@ -122,7 +159,7 @@ export function CustomersPage() {
           <p className="text-xs text-[var(--fg-muted)] tabular-nums">{total} registrados</p>
         </div>
         {canCreate && (
-          <button type="button" onClick={() => setModalOpen(true)} className={btnPrimary}>
+          <button type="button" onClick={openCreate} className={btnPrimary}>
             <Plus className="h-4 w-4" />
             Nuevo cliente
           </button>
@@ -177,6 +214,7 @@ export function CustomersPage() {
                 <th className="px-4 py-2.5">Teléfono</th>
                 <th className="px-4 py-2.5">Membresía</th>
                 <th className="px-4 py-2.5">Estado</th>
+                {canUpdate && <th className="px-4 py-2.5 text-right">Acciones</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
@@ -208,6 +246,14 @@ export function CustomersPage() {
                   <td className="px-4 py-2.5">
                     <StatusBadge status={c.status} />
                   </td>
+                  {canUpdate && (
+                    <td className="px-4 py-2.5 text-right">
+                      <button type="button" onClick={() => openEdit(c)} className={btnSecondary}>
+                        <Pencil className="h-3.5 w-3.5" />
+                        Editar
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -215,8 +261,12 @@ export function CustomersPage() {
         </div>
       )}
 
-      <Modal title="Nuevo cliente" open={modalOpen} onClose={() => setModalOpen(false)}>
-        <form onSubmit={onCreate} className="space-y-3">
+      <Modal
+        title={editingId !== null ? 'Editar cliente' : 'Nuevo cliente'}
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+      >
+        <form onSubmit={onSubmit} className="space-y-3">
           {formError && <ErrorBanner message={formError} />}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -299,7 +349,7 @@ export function CustomersPage() {
               Cancelar
             </button>
             <button type="submit" disabled={saving} className={btnPrimary}>
-              {saving ? 'Guardando…' : 'Crear cliente'}
+              {saving ? 'Guardando…' : editingId !== null ? 'Guardar cambios' : 'Crear cliente'}
             </button>
           </div>
         </form>

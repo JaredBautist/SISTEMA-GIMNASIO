@@ -168,14 +168,22 @@ export function PaymentValidationPage() {
                 received_amount: Number(valAmount),
               }),
             })
-          : await apiFetch<PayRefOut>('/api/v1/payment-references/validate', {
-              method: 'POST',
-              body: JSON.stringify({
-                payment_reference: valCode.trim(),
-                customer_id: Number(valCustomerId),
-                claimed_amount: Number(valAmount),
-              }),
-            });
+          : await (async () => {
+              const refCode = valCode.trim();
+              const tok = await apiFetch<{ validation_token: string }>(
+                `/api/v1/payment-references/${encodeURIComponent(refCode)}/validation-tokens`,
+                { method: 'POST' },
+              );
+              return apiFetch<PayRefOut>('/api/v1/payment-references/validate', {
+                method: 'POST',
+                body: JSON.stringify({
+                  payment_reference: refCode,
+                  validation_token: tok.validation_token,
+                  customer_id: Number(valCustomerId),
+                  claimed_amount: Number(valAmount),
+                }),
+              });
+            })();
       setCurrentRef(res);
       setNotice(`Referencia ${res.payment_reference} confirmada como PAID.`);
       if (res.payment_id) setReceiptPaymentId(res.payment_id);
