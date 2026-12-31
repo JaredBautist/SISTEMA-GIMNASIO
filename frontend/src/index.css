@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --border: #e2e8f0;
+  --fg: #0f172a;
+  --fg-muted: #475569;
+  --accent: #0f172a;
+  --accent-fg: #ffffff;
+
+  /* Semáforo de estados (09-ui-ux-specification.md) */
+  --status-active: #16a34a;
+  --status-active-bg: #dcfce7;
+  --status-expiring: #d97706;
+  --status-expiring-bg: #fef3c7;
+  --status-expired: #dc2626;
+  --status-expired-bg: #fee2e2;
+  --status-suspended: #475569;
+  --status-suspended-bg: #f1f5f9;
+}
+
+@layer base {
+  html {
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+
+  /* Evita saltos de layout en contadores, fechas y montos */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
